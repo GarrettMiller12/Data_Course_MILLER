@@ -1,0 +1,144 @@
+---
+title: "Skills Test 3"
+output: html_document
+date: "2026-12-01"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+**1. Load and clean FacultySalaries_1995.csv file and Re-create the graph below...**
+
+The first step was to load in all of the required packages which includes the tidyverse and broom packages.
+
+```{r load-salaries}
+library(tidyverse)
+library(broom)
+library(ggplot2)
+
+salaries <- read_csv("FacultySalaries_1995.csv")
+glimpse(salaries)
+```
+
+Then using pivot_longer I cleaned the data turning it from wide to long format. Then took the three separate salary columns and turned them all into one column and moved the column names into a singular column labeled rank. This cleaned up data set is what I would use for the future scripts to analyze the data. 
+
+```{r clean-and-plot-salaries}
+salaries_clean <- salaries |>
+  pivot_longer(
+    cols = c(AvgFullProfSalary, AvgAssocProfSalary, AvgAssistProfSalary),
+    names_to = "Rank",
+    values_to = "Salary"
+  ) |>
+  mutate(
+    Rank = recode(
+      Rank,
+      AvgAssistProfSalary = "Assist",
+      AvgAssocProfSalary = "Assoc",
+      AvgFullProfSalary = "Full"
+    ),
+    Rank = factor(Rank, levels = c("Assist", "Assoc", "Full")),
+    Tier = factor(Tier, levels = c("I", "IIA", "IIB"))
+  ) |>
+  filter(!is.na(Salary), !is.na(Tier))
+
+ggplot(salaries_clean, aes(x = Rank, y = Salary, fill = Rank)) +
+  geom_boxplot() +
+  facet_wrap(~ Tier, nrow = 1) +
+  labs(
+    title = "1995 Faculty Salaries by Rank and University Tier",
+    x = "Rank",
+    y = "Salary"
+  ) +
+  theme_bw() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    strip.background = element_blank(),
+    strip.text = element_blank()
+  )
+```
+
+**2. Build an ANOVA model and display the summary output in your report.**
+
+The next step was to create an anova model which fits a linear line testing how salary varies by state, tier, and rank with additive effects and no interaction terms. Summary allows us to look at the results of that anove model. 
+
+```{r anova-salaries}
+anova_model <- aov(Salary ~ State + Tier + Rank, data = salaries_clean)
+
+summary(anova_model)
+```
+
+**3. The rest of the test uses another data set. The "Juniper_Oils.csv" data. Get it loaded and take a look. Then tidy it! (show the code used for tidying in your report)**
+
+This next step dealt with a completely seperate data set which I had to load in again and look at using glimpse. Then I had to create a character vector for all of the 23 chemical compounds then used pivot_longer to turn those 23 chemical compounds into one column labeled compound and another labeled concentration. 
+
+```{r tidy-juniper}
+juniper_raw <- read_csv("Juniper_Oils.csv")
+glimpse(juniper_raw)
+
+compounds <- c(
+  "alpha-pinene", "para-cymene", "alpha-terpineol", "cedr-9-ene",
+  "alpha-cedrene", "beta-cedrene", "cis-thujopsene", "alpha-himachalene",
+  "beta-chamigrene", "cuparene", "compound 1", "alpha-chamigrene",
+  "widdrol", "cedrol", "beta-acorenol", "alpha-acorenol",
+  "gamma-eudesmol", "beta-eudesmol", "alpha-eudesmol", "cedr-8-en-13-ol",
+  "cedr-8-en-15-ol", "compound 2", "thujopsenal"
+)
+
+juniper_tidy <- juniper_raw |>
+  pivot_longer(
+    cols = all_of(compounds),
+    names_to = "Compound",
+    values_to = "Concentration"
+  ) |>
+  mutate(
+    Compound = factor(Compound, levels = sort(unique(Compound)))
+  )
+
+glimpse(juniper_tidy)
+```
+
+**4. Make me a graph of the following:**
+
+Now using that cleaned data from the chemical compounds it was time to generate a graph with x as the years since burn and the y as the chemical compound concentration. This generates a graph that demonstrates the relationship of how the concentration of the compounds changes along with time since the burn. 
+
+```{r plot-juniper, fig.width=10, fig.height=8}
+ggplot(juniper_tidy, aes(x = YearsSinceBurn, y = Concentration)) +
+  geom_smooth(color = "blue", se = TRUE) +
+  facet_wrap(~ Compound, ncol = 5, scales = "free_y") +
+  labs(
+    title = "Juniper Oil Compound Concentrations by Years Since Burn",
+    x = "YearsSinceBurn",
+    y = "Concentration"
+  ) +
+  theme_minimal() +
+  theme(
+    panel.grid.minor = element_blank()
+  )
+```
+  
+**5. Use a generalized linear model to find which chemicals show concentrations that are significantly (significant, as in P < 0.05) affected by "Years Since Burn".**
+
+The final step was to create a generalized linear model which was done using the cleaned up data. The script below fits a linear model that includes the main effects of concentration and years since burn while also including their interaction terms. Each individual finding shows whether the differences in the slope are statistically significant and whether the concentration of the specific compound changes over the years since its burn. 
+
+```{r glm-juniper}
+glm_juniper <- glm(
+  Concentration ~ Compound * YearsSinceBurn,
+  data = juniper_tidy
+)
+
+sig_terms <- tidy(glm_juniper) |>
+  mutate(term = str_remove_all(term, "Compound")) |>
+  filter(p.value < 0.05)
+
+knitr::kable(
+  sig_terms,
+  digits = 4,
+  caption = "Significant GLM Terms (p < 0.05)"
+)
+```
+
+
+
+
+
