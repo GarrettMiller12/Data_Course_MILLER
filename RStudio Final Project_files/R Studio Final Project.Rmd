@@ -21,7 +21,20 @@ By using R Studio to analyze and generate models to investigate how pitch charac
 
 Below is the script used to load in the data fromm StatCast from July 6th 2026, to July 12th 2026. This code includes every pitch, thrown by every pitcher, in every game, with all of the possible statistics for each pitch. I will be focusing on release velocity, spin rate, induced vertical break, and induced horizontal break and how they relate to whiff. Whiff is how often a pitch is thrown and the batter swings and misses at it. 
 
-```{r load-packages, echo=TRUE, message=FALSE, warning=FALSE}
+<details>
+<summary><strong>Show R Code: Load Packages</strong></summary>
+
+```r
+library(baseballr)
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(splines)
+```
+
+</details>
+
+```{r setup-packages, echo=FALSE, message=FALSE, warning=FALSE}
 library(baseballr)
 library(tidyverse)
 library(ggplot2)
@@ -31,21 +44,79 @@ library(splines)
 
 This script below loads in the data directly from StatCast then creates a csv file for that data titled statcast_pre_asb_2026.csv. This file can then be read using script and then used as the primary data set for the analysis without be redownloaded each time. 
 
-```{r pull-data, eval=FALSE}
+<details>
+<summary><strong>Show R Code: Pull Statcast Data &amp; Save CSV</strong></summary>
 
+```r
 # Pull the pre-All-Star break data once (July 6–12, 2026) and save to a CSV
 statcast_data <- statcast_search(
-  start_date  = "2026-07-06",
-  end_date    = "2026-07-12",
+  start_date = "2026-07-06",
+  end_date = "2026-07-12",
   player_type = "pitcher"
 )
 
 write_csv(statcast_data, "statcast_pre_asb_2026.csv")
 ```
 
+</details>
+
+```{r fetch-statcast-data, echo=FALSE, message=FALSE, warning=FALSE}
+if (!file.exists("statcast_pre_asb_2026.csv")) {
+  statcast_data <- statcast_search(
+    start_date = "2026-07-06",
+    end_date = "2026-07-12",
+    player_type = "pitcher"
+  )
+  write_csv(statcast_data, "statcast_pre_asb_2026.csv")
+} else {
+  statcast_data <- read_csv("statcast_pre_asb_2026.csv", show_col_types = FALSE)
+}
+```
+
 Once this data set was generated and saved in the folder for this project it will then be loaded into R Studio as an object that can used for analysis. To begin cleaning the data I will filter by the seven primary pitch types I will be investigating. This includes fourseam fastball (FF), sinker (SI), slider (SL), curveball (CU), changeup (CH), splitter (FS), and cutter (FC). Any rows with missing values were removed, the vertical and horizontal induced break was converted from feet to inches, and the whiff indicator was changed to binary version where 1 = swinging strike and 0 = any other result. 
 
-```{r}
+<details>
+<summary><strong>Show R Code: Data Cleaning &amp; Feature Engineering</strong></summary>
+
+```r
+statcast_data <- read_csv("statcast_pre_asb_2026.csv")
+
+pitch_clean <- statcast_data %>%
+  filter(
+    pitch_type %in% c("FF", "SI", "FC", "SL", "CU", "CH", "FS"),
+    !is.na(release_speed),
+    !is.na(release_spin_rate),
+    !is.na(pfx_z),
+    !is.na(pfx_x),
+    !is.na(p_throws),
+    !is.na(description)
+  ) %>%
+  mutate(
+    pitch_name = factor(pitch_name),
+    ivb_inches = round(pfx_z * 12, 1),
+    hb_inches = round(if_else(p_throws == "R", -pfx_x * 12, pfx_x * 12), 1),
+    whiff = if_else(
+      description %in% c("swinging_strike", "swinging_strike_blocked"),
+      1,
+      0
+    )
+  ) %>%
+  select(
+    player_name,
+    p_throws,
+    pitch_type,
+    pitch_name,
+    release_speed,
+    release_spin_rate,
+    ivb_inches,
+    hb_inches,
+    whiff
+  )
+```
+
+</details>
+
+```{r clean-statcast-data, echo=FALSE}
 statcast_data <- read_csv("statcast_pre_asb_2026.csv")
 
 pitch_clean <- statcast_data %>%
@@ -83,15 +154,47 @@ pitch_clean <- statcast_data %>%
 
 ### Spin Rate vs. Whiff Rate
 
-```{r plot-spin-whiff, message=FALSE, warning=FALSE, fig.width=10, fig.height=6}
+<details>
+<summary><strong>Show R Code: Spin Rate vs. Whiff Rate</strong></summary>
+
+```r
 spin_whiff <- pitch_clean %>%
   mutate(spin_bin = round(release_spin_rate / 100) * 100) %>%
   group_by(pitch_name, spin_bin) %>%
   filter(n() >= 30) %>%
   summarise(
-    whiff_rate  = mean(whiff),
+    whiff_rate = mean(whiff),
     pitch_count = n(),
-    .groups     = "drop"
+    .groups = "drop"
+  )
+
+ggplot(spin_whiff, aes(x = spin_bin, y = whiff_rate, color = pitch_name)) +
+  geom_point(aes(size = pitch_count), alpha = 0.75) +
+  geom_smooth(method = "loess", se = FALSE, linewidth = 1) +
+  facet_wrap(~ pitch_name, scales = "free_x") +
+  labs(
+    title = "Spin Rate vs. Whiff Rate by Pitch Type",
+    subtitle = "Binned by 100 RPM | July 6–12, 2026",
+    x = "Release Spin Rate (rpm)",
+    y = "Whiff Rate",
+    size = "Pitch Count"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  guides(color = "none")
+```
+
+</details>
+
+```{r spin-whiff-plot, echo=FALSE, message=FALSE, warning=FALSE}
+spin_whiff <- pitch_clean %>%
+  mutate(spin_bin = round(release_spin_rate / 100) * 100) %>%
+  group_by(pitch_name, spin_bin) %>%
+  filter(n() >= 30) %>%
+  summarise(
+    whiff_rate = mean(whiff),
+    pitch_count = n(),
+    .groups = "drop"
   )
 
 ggplot(spin_whiff, aes(x = spin_bin, y = whiff_rate, color = pitch_name)) +
@@ -114,15 +217,47 @@ Sliders demonstrate the strongest correlation between increasing spin rate and w
 
 ### Release Velocity vs. Whiff Rate
 
-```{r plot-velo-whiff, message=FALSE, warning=FALSE, fig.width=10, fig.height=6}
+<details>
+<summary><strong>Show R Code: Release Velocity vs. Whiff Rate</strong></summary>
+
+```r
 velo_whiff <- pitch_clean %>%
   mutate(velo_bin = round(release_speed)) %>%
   group_by(pitch_name, velo_bin) %>%
   filter(n() >= 30) %>%
   summarise(
-    whiff_rate  = mean(whiff),
+    whiff_rate = mean(whiff),
     pitch_count = n(),
-    .groups     = "drop"
+    .groups = "drop"
+  )
+
+ggplot(velo_whiff, aes(x = velo_bin, y = whiff_rate, color = pitch_name)) +
+  geom_point(aes(size = pitch_count), alpha = 0.75) +
+  geom_smooth(method = "loess", se = FALSE, linewidth = 1) +
+  facet_wrap(~ pitch_name, scales = "free_x") +
+  labs(
+    title = "Release Velocity vs. Whiff Rate by Pitch Type",
+    subtitle = "Binned by 1 MPH | July 6–12, 2026",
+    x = "Release Velocity (mph)",
+    y = "Whiff Rate",
+    size = "Pitch Count"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  guides(color = "none")
+```
+
+</details>
+
+```{r velo-whiff-plot, echo=FALSE, message=FALSE, warning=FALSE}
+velo_whiff <- pitch_clean %>%
+  mutate(velo_bin = round(release_speed)) %>%
+  group_by(pitch_name, velo_bin) %>%
+  filter(n() >= 30) %>%
+  summarise(
+    whiff_rate = mean(whiff),
+    pitch_count = n(),
+    .groups = "drop"
   )
 
 ggplot(velo_whiff, aes(x = velo_bin, y = whiff_rate, color = pitch_name)) +
@@ -145,8 +280,57 @@ ggplot(velo_whiff, aes(x = velo_bin, y = whiff_rate, color = pitch_name)) +
 
 ### Pitcher & Pitch-Type Collective Outliers
 
-```{r pitcher-pitch-outliers-clean, message=FALSE, warning=FALSE}
+<details>
+<summary><strong>Show R Code: Whiff Rate Spline Model &amp; Outlier Table</strong></summary>
 
+```r
+whiff_model_spline <- glm(
+  whiff ~ pitch_name + p_throws +
+    ns(release_speed, df = 3) +
+    ns(release_spin_rate, df = 3), 
+  data = pitch_clean,
+  family = binomial()
+)
+
+pitcher_pitch_outliers <- pitch_clean %>%
+  mutate(pred_prob = predict(whiff_model_spline, type = "response")) %>%
+  group_by(player_name, pitch_name) %>%
+  summarise(
+    pitches        = n(),
+    actual_whiff   = mean(whiff, na.rm = TRUE),
+    expected_whiff = mean(pred_prob, na.rm = TRUE),
+    whiff_excess   = actual_whiff - expected_whiff,
+    .groups        = "drop"
+  ) %>%
+  filter(pitches >= 15) %>%
+  arrange(desc(whiff_excess)) %>%
+  mutate(
+    across(c(actual_whiff, expected_whiff, whiff_excess), ~ round(.x * 100, 1))
+  ) %>%
+  select(
+    player_name,
+    pitch_name,
+    actual_whiff,
+    expected_whiff,
+    whiff_excess
+  )
+
+head(pitcher_pitch_outliers, 15) %>%
+  knitr::kable(
+    col.names = c(
+      "Pitcher",
+      "Pitch Type",
+      "Actual Whiff %",
+      "Predicted Whiff %",
+      "Excess (+%)"
+    ),
+    caption = "Pitcher & Pitch-Type Combinations Outperforming Model-Predicted Whiff Rate"
+  )
+```
+
+</details>
+
+```{r whiff-spline-table, echo=FALSE, message=FALSE, warning=FALSE}
 whiff_model_spline <- glm(
   whiff ~ pitch_name + p_throws +
     ns(release_speed, df = 3) +
@@ -194,3 +378,14 @@ head(pitcher_pitch_outliers, 15) %>%
 ## Conclusion
 
 Analyzing StatCast data from the 2026 MLB season comparing whiff percentage to pitch characteristics gives insight into the fact that swing-and-miss stuff is not driven by any one characteristic individually. Some pitches perform better at higher velocity, some perform better at lower velocity. Some pitches perform really well at high spin rates, and others are much better performing at lower spin rates. There is clearly more going on for the success of a pitcher than just how hard, or with how much spin they throw the baseball. Fastballs benefit the most from being thrown harder, while breaking balls such as slider and curve ball perform better at higher spin rates. Change-ups and splitters are the anomaly and perform well at slow speeds with very low spin rate. There is also no set performance line for any given pitch and some pitches greatly outperform what their metrics say they should. In comparing the outlier's there are multiple pitches in the MLB that greatly outperform what their expected whiff would be using the model created. This further demonstrates that one pitches swing and miss success is not dependent on any one characteristic or another. There are also far more variables for each pitch that could be influential including batter handedness, count, situation in the game, pitch location, or even how accurate the pitcher is with that specific pitch. Baseball is an ever evolving game and these metrics and understanding what makes players good is far more possible now than it used to be. However, the game is far too complex to boil someone's swing and miss success down to one pitch characteristic, and at the end of the day if a pitcher has success and wins games; does it really matter how they do it? 
+
+<details>
+  <summary><strong>References &amp; Data Sources (Click to expand)</strong></summary>
+  <div style="margin-top: 0.75rem;">
+    <ol>
+      <li>MLB Advanced Media. (2026). <em>Statcast search database</em> [Data set]. Baseball Savant. Retrieved December 10, 2026, from https://baseballsavant.mlb.com/statcast_search</li>
+      <li>Nic. (2026). <em>What is spin rate? How it changes pitching in 2026</em>. Baseball Scouter. https://baseballscouter.com/what-is-baseball-spin-rate-explained/</li>
+      <li>Signal Labs. (n.d.). <em>What is Whiff%?</em> Signal Labs Glossary. https://signallabsports.com/glossary/whiff</li>
+    </ol>
+  </div>
+</details>
